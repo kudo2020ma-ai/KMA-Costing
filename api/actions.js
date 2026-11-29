@@ -121,40 +121,25 @@ function serRevenue(r) {
 }
 
 // ---------- التقارير ----------
-async function computeReport() {
-  const projects = (await lib.query("SELECT * FROM kcost_projects ORDER BY id")).rows;
-  const directRows = (
-    await lib.query(
-      `SELECT e.project_id, COALESCE(SUM(e.amount),0) AS s FROM kcost_cost_entries e
-       JOIN kcost_cost_items i ON i.id = e.item_id
-       WHERE i.kind = 'مباشر' GROUP BY e.project_id`
-    )
-  ).rows;
-  const poolRow = (
-    await lib.query(
-      `SELECT COALESCE(SUM(e.amount),0) AS s FROM kcost_cost_entries e
-       JOIN kcost_cost_items i ON i.id = e.item_id
-       WHERE i.kind = 'غير مباشر'`
-    )
-  ).rows[0];
-  const revRows = (
-    await lib.query("SELECT project_id, COALESCE(SUM(amount),0) AS s FROM kcost_revenues GROUP BY project_id")
-  ).rows;
-
-  const direct = {};
-  for (const r of directRows) direct[r.project_id] = asNum(r.s);
-  const indirectPool = lib.round2(poolRow ? poolRow.s : 0);
+// يحسب ربحية المشاريع من مجاميع جاهزة. الصيغ (من وثيقة التصميم 5.10.5 و7.3.1):
+//   مجمل الربح = الإيراد − التكلفة المباشرة
+//   الحصة من غير المباشرة = المجمع × (مباشرة المشروع ÷ إجمالي المباشرة)
+//   صافي الربح = الإيراد − (المباشرة + الحصة)؛ الهامش = الربح ÷ الإيراد
+//   استهلاك الميزانية = التكلفة الإجمالية ÷ الميزانية التقديرية
+// ضبط التقريب: إجمالي الحصص يجب أن يساوي المجمع تمامًا، فيُرحَّل فرق الهللات
+// (إن وجد) إلى أكبر مشروع؛ وإن لم توجد تكاليف مباشرة أصلًا يبقى المجمع
+// «غير موزع» ولا يُنسب لمشروع بعينه.
+function computeProfitability(projects, direct, indirectPool, revenues) {
   const totalDirect = Object.values(direct).reduce((a, b) => a + b, 0);
-  const revenues = {};
-  for (const r of revRows) revenues[r.project_id] = asNum(r.s);
-
   const rows = projects.map((p) => {
     const d = lib.round2(direct[p.id] || 0);
     const share = totalDirect > 0 ? lib.round2((indirectPool * d) / totalDirect) : 0;
     const totalCost = lib.round2(d + share);
     const rev = lib.round2(revenues[p.id] || 0);
+    const gross = lib.round2(rev - d);
     const profit = lib.round2(rev - totalCost);
     const margin = rev > 0 ? lib.round4(profit / rev) : 0;
+    const grossMargin = rev > 0 ? lib.round4(gross / rev) : 0;
     const budget = asNum(p.estimated_budget);
     const budgetUse = budget > 0 ? lib.round4(totalCost / budget) : 0;
     return {
@@ -169,19 +154,309 @@ async function computeReport() {
       indirect_share: share,
       total_cost: totalCost,
       revenue: rev,
+      gross_profit: gross,
+      gross_margin: grossMargin,
       profit,
       margin,
       budget_use: budgetUse,
     };
   });
-
+  const allocated = lib.round2(rows.reduce((a, r) => a + r.indirect_share, 0));
+  const residual = lib.round2(indirectPool - allocated);
+  if (residual !== 0 && rows.length && totalDirect > 0) {
+    let target = rows[0];
+    for (const r of rows) if (r.indirect_share > target.indirect_share) target = r;
+    target.indirect_share = lib.round2(target.indirect_share + residual);
+    target.total_cost = lib.round2(target.direct + target.indirect_share);
+    target.profit = lib.round2(target.revenue - target.total_cost);
+    target.margin = target.revenue > 0 ? lib.round4(target.profit / target.revenue) : 0;
+  }
   const totals = {
     indirect_pool: indirectPool,
     total_revenue: lib.round2(rows.reduce((a, r) => a + r.revenue, 0)),
     total_cost: lib.round2(rows.reduce((a, r) => a + r.total_cost, 0)),
     total_profit: lib.round2(rows.reduce((a, r) => a + r.profit, 0)),
+    total_gross: lib.round2(rows.reduce((a, r) => a + r.gross_profit, 0)),
   };
   return { rows, totals };
+}
+
+async function computeReport() {
+  const [projRes, directRes, poolRes, revRes] = await Promise.all([
+    lib.query("SELECT * FROM kcost_projects ORDER BY id"),
+    lib.query(
+      `SELECT e.project_id, COALESCE(SUM(e.amount),0) AS s FROM kcost_cost_entries e
+       JOIN kcost_cost_items i ON i.id = e.item_id
+       WHERE i.kind = 'مباشر' GROUP BY e.project_id`
+    ),
+    lib.query(
+      `SELECT COALESCE(SUM(e.amount),0) AS s FROM kcost_cost_entries e
+       JOIN kcost_cost_items i ON i.id = e.item_id
+       WHERE i.kind = 'غير مباشر'`
+    ),
+    lib.query("SELECT project_id, COALESCE(SUM(amount),0) AS s FROM kcost_revenues GROUP BY project_id"),
+  ]);
+  const direct = {};
+  for (const r of directRes.rows) direct[r.project_id] = asNum(r.s);
+  const indirectPool = lib.round2(poolRes.rows[0] ? poolRes.rows[0].s : 0);
+  const revenues = {};
+  for (const r of revRes.rows) revenues[r.project_id] = asNum(r.s);
+  return computeProfitability(projRes.rows, direct, indirectPool, revenues);
+}
+
+function monthOf(dateStr) {
+  return String(dateStr || "").slice(0, 7);
+}
+function dateOk(s) {
+  return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+}
+
+// شاشة «تقارير البيانات» الشاملة (من وثيقة التصميم: 5.12، 6-2-1، CST-PROJ،
+// CST-ALLOC، BUD-PLAN، CFL-FLOW). كل الأرقام تُحسب ضمن الفلاتر المحددة
+// (مشروع / بند / مورد / فترة)؛ وبدون فلاتر تعني كل البيانات. الصيغ مطابقة
+// لـ computeReport تمامًا، فتقرير الربحية بلا فلاتر يعطي الأرقام نفسها.
+async function computeDataReports(f) {
+  const projectId = lib.num(f.project_id, null);
+  const itemId = lib.num(f.item_id, null);
+  const supplier = cleanStr(f.supplier);
+  const from = cleanStr(f.from);
+  const to = cleanStr(f.to);
+
+  const eConds = [];
+  const eParams = [];
+  if (projectId) { eParams.push(projectId); eConds.push(`e.project_id = $${eParams.length}`); }
+  if (itemId) { eParams.push(itemId); eConds.push(`e.item_id = $${eParams.length}`); }
+  if (supplier) { eParams.push(supplier); eConds.push(`e.supplier = $${eParams.length}`); }
+  if (dateOk(from)) { eParams.push(from); eConds.push(`e.date >= $${eParams.length}`); }
+  if (dateOk(to)) { eParams.push(to); eConds.push(`e.date <= $${eParams.length}`); }
+  const eWhere = eConds.length ? "WHERE " + eConds.join(" AND ") : "";
+
+  const rConds = [];
+  const rParams = [];
+  if (projectId) { rParams.push(projectId); rConds.push(`r.project_id = $${rParams.length}`); }
+  if (dateOk(from)) { rParams.push(from); rConds.push(`r.date >= $${rParams.length}`); }
+  if (dateOk(to)) { rParams.push(to); rConds.push(`r.date <= $${rParams.length}`); }
+  const rWhere = rConds.length ? "WHERE " + rConds.join(" AND ") : "";
+
+  const [projRes, entryRes, revRes] = await Promise.all([
+    projectId
+      ? lib.query("SELECT * FROM kcost_projects WHERE id = $1 ORDER BY id", [projectId])
+      : lib.query("SELECT * FROM kcost_projects ORDER BY id"),
+    lib.query(
+      `SELECT e.*, i.code AS item_code, i.name AS item_name, i.kind AS item_kind
+       FROM kcost_cost_entries e JOIN kcost_cost_items i ON i.id = e.item_id
+       ${eWhere} ORDER BY e.date ASC, e.id ASC`,
+      eParams
+    ),
+    lib.query(
+      `SELECT r.*, p.number AS project_no, p.name AS project_name
+       FROM kcost_revenues r JOIN kcost_projects p ON p.id = r.project_id
+       ${rWhere} ORDER BY r.date ASC, r.id ASC`,
+      rParams
+    ),
+  ]);
+  const projects = projRes.rows;
+  const entries = entryRes.rows.map(serEntry);
+  const revenues = revRes.rows.map(serRevenue);
+
+  // --- تجميع التكاليف: حسب البند، حسب المورد، شهريًا ---
+  const direct = {};
+  let directTotal = 0;
+  let indirectTotal = 0;
+  const byItem = {};
+  const bySupplier = {};
+  const byMonth = {};
+  for (const e of entries) {
+    const amt = asNum(e.amount);
+    if (e.item_kind === "مباشر") {
+      direct[e.project_id] = (direct[e.project_id] || 0) + amt;
+      directTotal += amt;
+    } else {
+      indirectTotal += amt;
+    }
+    const bi = byItem[e.item_id] || (byItem[e.item_id] = { item_id: e.item_id, code: e.item_code, name: e.item_name, kind: e.item_kind, count: 0, quantity: 0, amount: 0 });
+    bi.count++;
+    bi.quantity = lib.round2(bi.quantity + asNum(e.quantity));
+    bi.amount = lib.round2(bi.amount + amt);
+    if (e.supplier) {
+      const bs = bySupplier[e.supplier] || (bySupplier[e.supplier] = { supplier: e.supplier, count: 0, projects: {}, amount: 0 });
+      bs.count++;
+      bs.projects[e.project_id] = true;
+      bs.amount = lib.round2(bs.amount + amt);
+    }
+    const m = monthOf(e.date);
+    const bm = byMonth[m] || (byMonth[m] = { month: m, direct: 0, indirect: 0, total: 0 });
+    if (e.item_kind === "مباشر") bm.direct = lib.round2(bm.direct + amt);
+    else bm.indirect = lib.round2(bm.indirect + amt);
+    bm.total = lib.round2(bm.total + amt);
+  }
+  directTotal = lib.round2(directTotal);
+  indirectTotal = lib.round2(indirectTotal);
+  const costByItem = Object.values(byItem).sort((a, b) => b.amount - a.amount);
+  const costBySupplier = Object.values(bySupplier)
+    .map((x) => ({ supplier: x.supplier, count: x.count, projects: Object.keys(x.projects).length, amount: lib.round2(x.amount) }))
+    .sort((a, b) => b.amount - a.amount);
+  const costByMonth = Object.values(byMonth).sort((a, b) => (a.month < b.month ? -1 : 1));
+
+  // --- الإيرادات حسب المشروع ---
+  const revByProject = {};
+  let revenueTotal = 0;
+  for (const r of revenues) {
+    revenueTotal = lib.round2(revenueTotal + asNum(r.amount));
+    const rp = revByProject[r.project_id] || (revByProject[r.project_id] = { project_id: r.project_id, number: r.project_no, name: r.project_name, count: 0, amount: 0 });
+    rp.count++;
+    rp.amount = lib.round2(rp.amount + asNum(r.amount));
+  }
+  const revenuesByProject = Object.values(revByProject).sort((a, b) => b.amount - a.amount);
+
+  // --- الربحية (نفس صيغ computeReport) ---
+  const revMap = {};
+  for (const k of Object.keys(revByProject)) revMap[k] = revByProject[k].amount;
+  const profitability = computeProfitability(projects, direct, indirectTotal, revMap);
+
+  // --- توزيع مجمع غير المباشرة (CST-ALLOC): الأساس = التكاليف المباشرة ---
+  const pool = indirectTotal;
+  const allocationRows = profitability.rows.map((r) => ({
+    id: r.id,
+    number: r.number,
+    name: r.name,
+    basis: r.direct,
+    pct: directTotal > 0 ? lib.round4(r.direct / directTotal) : 0,
+    share: r.indirect_share,
+  }));
+  const allocatedTotal = lib.round2(allocationRows.reduce((a, r) => a + r.share, 0));
+  const allocation = {
+    pool,
+    total_direct: directTotal,
+    basis_label: "التكاليف المباشرة",
+    rows: allocationRows,
+    allocated_total: allocatedTotal,
+    unallocated: lib.round2(pool - allocatedTotal),
+  };
+
+  // --- انحراف الموازنة (BUD-PLAN + تقرير 14): الفعلي − التقديري ---
+  const variance = profitability.rows.map((r) => {
+    const est = asNum(r.estimated_budget);
+    const vAmt = lib.round2(r.total_cost - est);
+    return {
+      id: r.id,
+      number: r.number,
+      name: r.name,
+      client: r.client,
+      status: r.status,
+      contract_value: r.contract_value,
+      estimated_budget: est,
+      actual_cost: r.total_cost,
+      direct: r.direct,
+      indirect_share: r.indirect_share,
+      variance: vAmt,
+      variance_pct: est > 0 ? lib.round4(vAmt / est) : 0,
+      budget_use: r.budget_use,
+      completion_pct: r.budget_use,
+      revenue: r.revenue,
+      gross_profit: r.gross_profit,
+      profit: r.profit,
+      margin: r.margin,
+      flag: est <= 0 ? "بلا موازنة" : vAmt > 0 ? "تجاوز الموازنة" : "ضمن الموازنة",
+    };
+  });
+
+  // --- التدفق النقدي لكل مشروع (CFL-FLOW): المقبوضات − المدفوعات ---
+  const cfByProject = {};
+  for (const p of projects) cfByProject[p.id] = { id: p.id, number: p.number, name: p.name, inflow: 0, outflow: 0, net: 0 };
+  for (const r of revenues) {
+    const c = cfByProject[r.project_id];
+    if (c) c.inflow = lib.round2(c.inflow + asNum(r.amount));
+  }
+  for (const e of entries) {
+    const c = cfByProject[e.project_id];
+    if (c) c.outflow = lib.round2(c.outflow + asNum(e.amount));
+  }
+  for (const c of Object.values(cfByProject)) c.net = lib.round2(c.inflow - c.outflow);
+  const cfMonthly = {};
+  for (const r of revenues) {
+    const m = monthOf(r.date);
+    const x = cfMonthly[m] || (cfMonthly[m] = { month: m, inflow: 0, outflow: 0, net: 0 });
+    x.inflow = lib.round2(x.inflow + asNum(r.amount));
+  }
+  for (const e of entries) {
+    const m = monthOf(e.date);
+    const x = cfMonthly[m] || (cfMonthly[m] = { month: m, inflow: 0, outflow: 0, net: 0 });
+    x.outflow = lib.round2(x.outflow + asNum(e.amount));
+  }
+  for (const x of Object.values(cfMonthly)) x.net = lib.round2(x.inflow - x.outflow);
+  const cfIn = lib.round2(Object.values(cfByProject).reduce((a, c) => a + c.inflow, 0));
+  const cfOut = lib.round2(Object.values(cfByProject).reduce((a, c) => a + c.outflow, 0));
+  const cashflow = {
+    by_project: Object.values(cfByProject).sort((a, b) => (a.number < b.number ? -1 : 1)),
+    monthly: Object.values(cfMonthly).sort((a, b) => (a.month < b.month ? -1 : 1)),
+    totals: { inflow: cfIn, outflow: cfOut, net: lib.round2(cfIn - cfOut) },
+  };
+
+  // --- كشف حساب مشروع (تقرير 9): كل حركات المشروع برصيد جارٍ ---
+  let statement = [];
+  if (projectId) {
+    const moves = [];
+    for (const e of entries) {
+      moves.push({
+        date: e.date,
+        type: "تكلفة",
+        description: e.item_code + " — " + e.item_name + (e.description ? " — " + e.description : ""),
+        reference: e.reference_no,
+        supplier: e.supplier,
+        inflow: 0,
+        outflow: asNum(e.amount),
+      });
+    }
+    for (const r of revenues) {
+      moves.push({
+        date: r.date,
+        type: "إيراد",
+        description: r.description || "إيراد",
+        reference: "",
+        supplier: "",
+        inflow: asNum(r.amount),
+        outflow: 0,
+      });
+    }
+    moves.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    let bal = 0;
+    statement = moves.map((m) => {
+      bal = lib.round2(bal + m.inflow - m.outflow);
+      return { date: m.date, type: m.type, description: m.description, reference: m.reference, supplier: m.supplier, inflow: m.inflow, outflow: m.outflow, balance: bal };
+    });
+  }
+
+  return {
+    filters: {
+      project_id: projectId,
+      item_id: itemId,
+      supplier: supplier || null,
+      from: dateOk(from) ? from : null,
+      to: dateOk(to) ? to : null,
+    },
+    profitability,
+    costByItem,
+    costBySupplier,
+    costByMonth,
+    entries,
+    revenues,
+    revenuesByProject,
+    allocation,
+    variance,
+    cashflow,
+    statement,
+    totals: {
+      direct: directTotal,
+      indirect: pool,
+      total_cost: lib.round2(directTotal + pool),
+      total_revenue: revenueTotal,
+      total_profit: lib.round2(revenueTotal - directTotal - pool),
+      entries_count: entries.length,
+      revenues_count: revenues.length,
+    },
+    scope_note: "جميع الأرقام ضمن الفلاتر المحددة أعلاه؛ وبدون فلاتر تعني كل البيانات. توزيع غير المباشرة يُحسب على حركات الفترة المحددة فقط عند تحديد فترة.",
+  };
 }
 
 // ---------- المعالجات ----------
@@ -252,6 +527,10 @@ const handlers = {
 
   async getReport() {
     return computeReport();
+  },
+
+  async getDataReports(args) {
+    return computeDataReports(args || {});
   },
 
   // ----- المشاريع -----
@@ -380,22 +659,37 @@ const handlers = {
       params.push(args.item_id);
       conds.push(`e.item_id = $${params.length}`);
     }
+    if (cleanStr(args.supplier)) {
+      params.push(cleanStr(args.supplier));
+      conds.push(`e.supplier = $${params.length}`);
+    }
+    if (dateOk(cleanStr(args.from))) {
+      params.push(cleanStr(args.from));
+      conds.push(`e.date >= $${params.length}`);
+    }
+    if (dateOk(cleanStr(args.to))) {
+      params.push(cleanStr(args.to));
+      conds.push(`e.date <= $${params.length}`);
+    }
     const term = cleanStr(args.term);
     if (term) {
       params.push(`%${term}%`);
       conds.push(`(e.description ILIKE $${params.length} OR e.supplier ILIKE $${params.length} OR e.reference_no ILIKE $${params.length})`);
     }
     const where = conds.length ? "WHERE " + conds.join(" AND ") : "";
+    // حد أعلى للنتائج حتى لا تُرجع القائمة كل الحركات دفعة واحدة (أداء)
+    const limit = Math.min(Math.max(lib.num(args.limit, 200) || 200, 1), 1000);
+    const total = (await lib.query(`SELECT count(*)::int AS n FROM kcost_cost_entries e ${where}`, params)).rows[0].n;
     const { rows } = await lib.query(
       `SELECT e.*, p.number AS project_no, p.name AS project_name,
               i.code AS item_code, i.name AS item_name, i.kind AS item_kind
        FROM kcost_cost_entries e
        JOIN kcost_projects p ON p.id = e.project_id
        JOIN kcost_cost_items i ON i.id = e.item_id
-       ${where} ORDER BY e.date DESC, e.id DESC`,
+       ${where} ORDER BY e.date DESC, e.id DESC LIMIT ${limit}`,
       params
     );
-    return { entries: rows.map(serEntry) };
+    return { entries: rows.map(serEntry), total };
   },
 
   async createCostEntry(args) {
@@ -440,19 +734,30 @@ const handlers = {
 
   // ----- الإيرادات -----
   async listRevenues(args) {
-    const { rows } = args.project_id
-      ? await lib.query(
-          `SELECT r.*, p.number AS project_no, p.name AS project_name
-           FROM kcost_revenues r JOIN kcost_projects p ON p.id = r.project_id
-           WHERE r.project_id = $1 ORDER BY r.date DESC, r.id DESC`,
-          [args.project_id]
-        )
-      : await lib.query(
-          `SELECT r.*, p.number AS project_no, p.name AS project_name
-           FROM kcost_revenues r JOIN kcost_projects p ON p.id = r.project_id
-           ORDER BY r.date DESC, r.id DESC`
-        );
-    return { revenues: rows.map(serRevenue) };
+    const conds = [];
+    const params = [];
+    if (args.project_id) {
+      params.push(args.project_id);
+      conds.push(`r.project_id = $${params.length}`);
+    }
+    if (dateOk(cleanStr(args.from))) {
+      params.push(cleanStr(args.from));
+      conds.push(`r.date >= $${params.length}`);
+    }
+    if (dateOk(cleanStr(args.to))) {
+      params.push(cleanStr(args.to));
+      conds.push(`r.date <= $${params.length}`);
+    }
+    const where = conds.length ? "WHERE " + conds.join(" AND ") : "";
+    const limit = Math.min(Math.max(lib.num(args.limit, 200) || 200, 1), 1000);
+    const total = (await lib.query(`SELECT count(*)::int AS n FROM kcost_revenues r ${where}`, params)).rows[0].n;
+    const { rows } = await lib.query(
+      `SELECT r.*, p.number AS project_no, p.name AS project_name
+       FROM kcost_revenues r JOIN kcost_projects p ON p.id = r.project_id
+       ${where} ORDER BY r.date DESC, r.id DESC LIMIT ${limit}`,
+      params
+    );
+    return { revenues: rows.map(serRevenue), total };
   },
 
   async createRevenue(args) {
