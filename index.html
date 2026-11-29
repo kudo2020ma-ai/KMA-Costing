@@ -81,6 +81,23 @@ td.actions{white-space:nowrap}
 .neg{color:var(--danger);font-weight:700}
 canvas.chart{width:100%;height:220px;display:block}
 footer{text-align:center;color:var(--muted);font-size:12px;padding:16px}
+/* تبويبات فرعية داخل شاشة تقارير البيانات */
+.subtabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+.subtabs button{border:1px solid var(--border);background:#fff;border-radius:8px;padding:8px 12px;font-weight:700;color:var(--navy);font-size:14px}
+.subtabs button.active{background:var(--navy);color:#fff;border-color:var(--navy)}
+#printHeader{display:none}
+@media print{
+  body{background:#fff;font-size:13px}
+  header.appbar,nav.tabs,footer,.no-print{display:none !important}
+  main{max-width:100%;padding:0}
+  .card{border:0;padding:0;margin-bottom:8px}
+  #printHeader{display:block;margin-bottom:14px;border-bottom:2px solid var(--gold);padding-bottom:8px}
+  #printHeader h1{margin:0;color:var(--navy);font-size:20px}
+  #printHeader p{margin:2px 0;color:var(--muted)}
+  .table-wrap{overflow:visible}
+  table{min-width:0}
+  th{background:#eee !important;color:#000 !important}
+}
 @media (max-width:640px){
   body{font-size:14px}
   main{padding:10px}
@@ -128,7 +145,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:16px}
     <button data-section="items">بنود التكلفة</button>
     <button data-section="entries">سجل التكاليف</button>
     <button data-section="revenues">الإيرادات</button>
-    <button data-section="reports">التقارير</button>
+    <button data-section="reports">تقارير البيانات</button>
   </nav>
   <main id="main"></main>
   <footer>نظام تكاليف KMA — شركة بصمة المشاعر المتطورة</footer>
@@ -492,7 +509,9 @@ async function renderEntries(main) {
       term: $("#fltTerm").value.trim(),
     });
     const rows = d.entries || [];
-    $("#entriesTable").innerHTML = `<div class="table-wrap"><table>
+    const totalNote = (typeof d.total === "number" && d.total > rows.length)
+      ? `<p class="muted">عرض ${rows.length} من ${d.total} حركة (آخر 200 حركة كحد أقصى).</p>` : "";
+    $("#entriesTable").innerHTML = totalNote + `<div class="table-wrap"><table>
       <thead><tr><th>التاريخ</th><th>المشروع</th><th>البند</th><th>البيان</th><th class="num">الكمية</th><th class="num">تكلفة الوحدة</th><th class="num">المبلغ</th><th>المورد</th><th>المرجع</th><th>إجراءات</th></tr></thead>
       <tbody>${rows.map((e) => `<tr>
         <td>${esc(e.date)}</td><td>${esc(e.project_no)} — ${esc(e.project_name)}</td>
@@ -579,7 +598,9 @@ async function renderRevenues(main) {
   const load = async () => {
     const d = await api("listRevenues", { project_id: $("#fltRevProject").value ? Number($("#fltRevProject").value) : undefined });
     const rows = d.revenues || [];
-    $("#revTable").innerHTML = `<div class="table-wrap"><table>
+    const totalNote = (typeof d.total === "number" && d.total > rows.length)
+      ? `<p class="muted">عرض ${rows.length} من ${d.total} إيراد (آخر 200 كحد أقصى).</p>` : "";
+    $("#revTable").innerHTML = totalNote + `<div class="table-wrap"><table>
       <thead><tr><th>التاريخ</th><th>المشروع</th><th>البيان</th><th class="num">المبلغ</th><th>إجراءات</th></tr></thead>
       <tbody>${rows.map((r) => `<tr>
         <td>${esc(r.date)}</td><td>${esc(r.project_no)} — ${esc(r.project_name)}</td><td>${esc(r.description)}</td>
@@ -632,46 +653,373 @@ function revenueForm(r, reload) {
   };
 }
 
-/* ---------- التقارير ---------- */
+/* ---------- تقارير البيانات ---------- */
+// شاشة «تقارير البيانات» الشاملة — من وثيقة التصميم (5.12، 6-2-1، CST-PROJ،
+// CST-ALLOC، BUD-PLAN، CFL-FLOW): سبعة تقارير بفلاتر موحدة (مشروع / بند /
+// مورد / فترة)، طلب واحد للخادم لكل عرض، وتصدير CSV وطباعة لكل تقرير.
+let repData = null;
+let repFilters = {};
+let repTab = "profit";
+const REP_TABS = {
+  profit: "ربحية المشاريع",
+  costs: "تفاصيل التكاليف",
+  revenues: "الإيرادات",
+  alloc: "توزيع غير المباشرة",
+  variance: "انحراف الموازنة",
+  cashflow: "التدفق النقدي",
+  statement: "كشف حساب مشروع",
+};
+
+function flagBadge(flag) {
+  const map = { "ضمن الموازنة": "badge-active", "تجاوز الموازنة": "badge-stop", "بلا موازنة": "badge-cancel" };
+  return `<span class="badge ${map[flag] || "badge-cancel"}">${esc(flag)}</span>`;
+}
+function repFiltersText() {
+  const parts = [];
+  if (repFilters.project_id) {
+    const p = projectsCache.find((x) => String(x.id) === String(repFilters.project_id));
+    parts.push("المشروع: " + (p ? p.number + " — " + p.name : repFilters.project_id));
+  }
+  if (repFilters.item_id) {
+    const it = itemsCache.find((x) => String(x.id) === String(repFilters.item_id));
+    parts.push("البند: " + (it ? it.code + " — " + it.name : repFilters.item_id));
+  }
+  if (repFilters.supplier) parts.push("المورد: " + repFilters.supplier);
+  if (repFilters.from) parts.push("من: " + repFilters.from);
+  if (repFilters.to) parts.push("إلى: " + repFilters.to);
+  return parts.length ? parts.join(" | ") : "كل البيانات (بدون فلاتر)";
+}
+function updatePrintHeader() {
+  const el = $("#printHeader");
+  if (!el) return;
+  el.innerHTML = `<h1>${esc(settings.company_name || "شركة بصمة المشاعر المتطورة")}</h1>
+    <p style="font-weight:700;color:var(--navy)">تقارير البيانات — ${esc(REP_TABS[repTab] || "")}</p>
+    <p>الفلاتر: ${esc(repFiltersText())}</p>
+    <p>تاريخ الطباعة: ${esc(todayStr())}</p>`;
+}
+function csvDownload(filename, head, lines) {
+  const blob = new Blob(["\ufeff" + [head.join(",")].concat(lines).join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+function csvCell(v) {
+  const s = String(v == null ? "" : v);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
 async function renderReports(main) {
-  const { rows, totals } = await api("getReport", {});
+  await refreshCaches();
   main.innerHTML = `
-  <div class="card">
-    <div class="toolbar"><h2 style="margin:0">تقرير ربحية المشاريع</h2><div class="spacer"></div>
-    <button class="btn btn-navy" id="csvBtn">تصدير CSV</button></div>
-    <p class="muted">مجمع التكاليف غير المباشرة يُوزع على المشاريع بنسبة تكاليفها المباشرة. صافي الربح = الإيرادات − (المباشرة + الحصة من غير المباشرة).</p>
-    <div class="table-wrap"><table>
-      <thead><tr><th>المشروع</th><th>العميل</th><th class="num">مباشرة</th><th class="num">حصة غير مباشرة</th><th class="num">إجمالي التكلفة</th><th class="num">الإيرادات</th><th class="num">صافي الربح</th><th class="num">الهامش</th><th class="num">استهلاك الميزانية</th><th>الحالة</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr>
-        <td>${esc(r.number)} — ${esc(r.name)}</td><td>${esc(r.client)}</td>
-        <td class="num">${fmt(r.direct)}</td><td class="num">${fmt(r.indirect_share)}</td><td class="num">${fmt(r.total_cost)}</td>
-        <td class="num">${fmt(r.revenue)}</td><td class="num ${moneyClass(r.profit)}">${fmt(r.profit)}</td>
-        <td class="num">${pct(r.margin)}</td><td class="num">${pct(r.budget_use)}</td><td>${statusBadge(r.status)}</td></tr>`).join("") || '<tr><td colspan="10" class="muted">لا توجد مشاريع بعد.</td></tr>'}</tbody>
-      <tfoot><tr><td colspan="2" style="font-weight:700">الإجمالي</td>
-        <td class="num" style="font-weight:800">${fmt(rows.reduce((a, r) => a + r.direct, 0))}</td>
-        <td class="num" style="font-weight:800">${fmt(totals.indirect_pool)}</td>
-        <td class="num" style="font-weight:800">${fmt(totals.total_cost)}</td>
-        <td class="num" style="font-weight:800">${fmt(totals.total_revenue)}</td>
-        <td class="num ${moneyClass(totals.total_profit)}" style="font-weight:800">${fmt(totals.total_profit)}</td>
-        <td colspan="3"></td></tr></tfoot>
-    </table></div>
-  </div>`;
-  $("#csvBtn").onclick = () => {
-    const head = ["رقم المشروع", "اسم المشروع", "العميل", "قيمة العقد", "الميزانية التقديرية", "تكاليف مباشرة", "حصة غير مباشرة", "إجمالي التكلفة", "الإيرادات", "صافي الربح", "الهامش %", "استهلاك الميزانية %", "الحالة"];
-    const lines = [head.join(",")];
-    rows.forEach((r) => lines.push([r.number, '"' + String(r.name).replace(/"/g, '""') + '"', '"' + String(r.client).replace(/"/g, '""') + '"', r.contract_value, r.estimated_budget, r.direct, r.indirect_share, r.total_cost, r.revenue, r.profit, (r.margin * 100).toFixed(2), (r.budget_use * 100).toFixed(2), r.status].join(",")));
-    lines.push("");
-    lines.push("مجمع التكاليف غير المباشرة," + totals.indirect_pool);
-    lines.push("إجمالي الإيرادات," + totals.total_revenue);
-    lines.push("إجمالي التكاليف," + totals.total_cost);
-    lines.push("صافي الربح الكلي," + totals.total_profit);
-    const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "kma-costing-report.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
+  <div id="printHeader"></div>
+  <div class="card no-print">
+    <div class="toolbar"><h2 style="margin:0">تقارير البيانات</h2><div class="spacer"></div>
+    <button class="btn btn-navy" id="repPrintBtn">طباعة</button>
+    <button class="btn btn-ghost" id="repCsvBtn">تصدير CSV</button></div>
+    <p class="muted">تقارير تكاليف المشاريع من وثيقة التصميم: الربحية، تفاصيل التكاليف، الإيرادات، توزيع غير المباشرة، انحراف الموازنة، التدفق النقدي، وكشف حساب المشروع. مجمع غير المباشرة يُوزع بنسبة المباشرة؛ صافي الربح = الإيرادات − (المباشرة + الحصة من غير المباشرة).</p>
+    <div class="row">
+      <div><label>المشروع</label><select id="repProject"><option value="">كل المشاريع</option>${projectOptions("")}</select></div>
+      <div><label>بند التكلفة</label><select id="repItem"><option value="">كل البنود</option>${itemOptions("")}</select></div>
+      <div><label>المورد</label><select id="repSupplier"><option value="">كل الموردين</option></select></div>
+      <div><label>من تاريخ</label><input id="repFrom" type="date"></div>
+      <div><label>إلى تاريخ</label><input id="repTo" type="date"></div>
+      <div><label>&nbsp;</label><button class="btn btn-gold" id="repRunBtn" style="width:100%">عرض التقارير</button></div>
+    </div>
+    <div class="toolbar" style="margin-top:8px">
+      <button class="btn btn-ghost btn-sm" id="repClearBtn">مسح الفلاتر</button>
+      <span class="muted" id="repScope"></span>
+    </div>
+    <div class="subtabs" id="repTabs">
+      ${Object.keys(REP_TABS).map((k) => `<button data-tab="${k}" class="${k === repTab ? "active" : ""}">${REP_TABS[k]}</button>`).join("")}
+    </div>
+  </div>
+  <div id="repBody"></div>`;
+  // قائمة الموردين من الحركات المسجلة
+  try {
+    const d = await api("listCostEntries", { limit: 1000 });
+    const sups = [...new Set((d.entries || []).map((e) => e.supplier).filter(Boolean))].sort();
+    $("#repSupplier").innerHTML = '<option value="">كل الموردين</option>' + sups.map((s) => `<option>${esc(s)}</option>`).join("");
+  } catch (e) { /* تبقى «كل الموردين» */ }
+  $("#repPrintBtn").onclick = () => window.print();
+  $("#repCsvBtn").onclick = exportRepCsv;
+  $("#repRunBtn").onclick = loadReports;
+  $("#repClearBtn").onclick = () => {
+    $("#repProject").value = "";
+    $("#repItem").value = "";
+    $("#repSupplier").value = "";
+    $("#repFrom").value = "";
+    $("#repTo").value = "";
+    loadReports();
   };
+  document.querySelectorAll("#repTabs button").forEach((b) => (b.onclick = () => {
+    repTab = b.dataset.tab;
+    document.querySelectorAll("#repTabs button").forEach((x) => x.classList.toggle("active", x === b));
+    renderRepTab();
+  }));
+  await loadReports();
+}
+async function loadReports() {
+  repFilters = {
+    project_id: $("#repProject").value ? Number($("#repProject").value) : undefined,
+    item_id: $("#repItem").value ? Number($("#repItem").value) : undefined,
+    supplier: $("#repSupplier").value || undefined,
+    from: $("#repFrom").value || undefined,
+    to: $("#repTo").value || undefined,
+  };
+  const body = $("#repBody");
+  body.innerHTML = '<div class="card"><p class="muted">جارٍ تحميل التقارير…</p></div>';
+  try {
+    repData = await api("getDataReports", repFilters);
+    const sc = $("#repScope");
+    if (sc) sc.textContent = repData.scope_note || "";
+    renderRepTab();
+  } catch (e) {
+    body.innerHTML = '<div class="card"><div class="err">' + esc(e.message || "حدث خطأ") + '</div></div>';
+  }
+}
+function renderRepTab() {
+  const body = $("#repBody");
+  if (!body || !repData) return;
+  updatePrintHeader();
+  const d = repData;
+  if (repTab === "profit") {
+    const { rows, totals } = d.profitability;
+    body.innerHTML = `
+    <div class="card">
+      <div class="toolbar"><h2 style="margin:0">تقرير ربحية المشاريع</h2><div class="spacer"></div><span class="muted">مجمل الربح = الإيرادات − المباشرة | صافي الربح = الإيرادات − (المباشرة + الحصة)</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>المشروع</th><th>العميل</th><th class="num">مباشرة</th><th class="num">حصة غير مباشرة</th><th class="num">إجمالي التكلفة</th><th class="num">الإيرادات</th><th class="num">مجمل الربح</th><th class="num">هامش مجمل</th><th class="num">صافي الربح</th><th class="num">الهامش</th><th class="num">استهلاك الميزانية</th><th>الحالة</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr>
+          <td>${esc(r.number)} — ${esc(r.name)}</td><td>${esc(r.client)}</td>
+          <td class="num">${fmt(r.direct)}</td><td class="num">${fmt(r.indirect_share)}</td><td class="num">${fmt(r.total_cost)}</td>
+          <td class="num">${fmt(r.revenue)}</td><td class="num ${moneyClass(r.gross_profit)}">${fmt(r.gross_profit)}</td><td class="num">${pct(r.gross_margin)}</td>
+          <td class="num ${moneyClass(r.profit)}">${fmt(r.profit)}</td>
+          <td class="num">${pct(r.margin)}</td><td class="num">${pct(r.budget_use)}</td><td>${statusBadge(r.status)}</td></tr>`).join("") || '<tr><td colspan="12" class="muted">لا توجد مشاريع ضمن الفلاتر.</td></tr>'}</tbody>
+        <tfoot><tr><td colspan="2" style="font-weight:700">الإجمالي</td>
+          <td class="num" style="font-weight:800">${fmt(rows.reduce((a, r) => a + r.direct, 0))}</td>
+          <td class="num" style="font-weight:800">${fmt(totals.indirect_pool)}</td>
+          <td class="num" style="font-weight:800">${fmt(totals.total_cost)}</td>
+          <td class="num" style="font-weight:800">${fmt(totals.total_revenue)}</td>
+          <td class="num" style="font-weight:800">${fmt(totals.total_gross)}</td><td></td>
+          <td class="num ${moneyClass(totals.total_profit)}" style="font-weight:800">${fmt(totals.total_profit)}</td>
+          <td colspan="3"></td></tr></tfoot>
+      </table></div>
+    </div>`;
+  } else if (repTab === "costs") {
+    const t = d.totals;
+    const shown = d.entries.slice(0, 200);
+    body.innerHTML = `
+    <div class="card">
+      <h2>تفاصيل التكاليف — حسب بند التكلفة</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>البند</th><th>النوع</th><th class="num">عدد الحركات</th><th class="num">الكمية</th><th class="num">المبلغ</th><th class="num">نسبة من الإجمالي</th></tr></thead>
+        <tbody>${d.costByItem.map((x) => `<tr>
+          <td>${esc(x.code)} — ${esc(x.name)}</td><td>${esc(x.kind)}</td>
+          <td class="num">${x.count}</td><td class="num">${fmt(x.quantity)}</td><td class="num">${fmt(x.amount)}</td>
+          <td class="num">${t.total_cost > 0 ? ((x.amount / t.total_cost) * 100).toFixed(1) + "%" : "—"}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">لا توجد تكاليف ضمن الفلاتر.</td></tr>'}</tbody>
+        <tfoot><tr><td colspan="4" style="font-weight:700">إجمالي التكاليف (مباشرة ${fmt(t.direct)} + غير مباشرة ${fmt(t.indirect)})</td><td class="num" style="font-weight:800">${fmt(t.total_cost)}</td><td></td></tr></tfoot>
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>تفاصيل التكاليف — حسب المورد</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>المورد</th><th class="num">عدد الحركات</th><th class="num">عدد المشاريع</th><th class="num">المبلغ</th></tr></thead>
+        <tbody>${d.costBySupplier.map((x) => `<tr>
+          <td>${esc(x.supplier)}</td><td class="num">${x.count}</td><td class="num">${x.projects}</td><td class="num">${fmt(x.amount)}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">لا يوجد موردون مسجلون ضمن الفلاتر.</td></tr>'}</tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>تفاصيل التكاليف — شهريًا</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>الشهر</th><th class="num">مباشرة</th><th class="num">غير مباشرة</th><th class="num">الإجمالي</th></tr></thead>
+        <tbody>${d.costByMonth.map((x) => `<tr>
+          <td>${esc(x.month)}</td><td class="num">${fmt(x.direct)}</td><td class="num">${fmt(x.indirect)}</td><td class="num">${fmt(x.total)}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">لا توجد حركات ضمن الفلاتر.</td></tr>'}</tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>تفاصيل الحركات ${d.entries.length > 200 ? '<span class="muted">(عرض أول 200 حركة من ' + d.entries.length + ')</span>' : ""}</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>التاريخ</th><th>المشروع</th><th>البند</th><th>البيان</th><th class="num">الكمية</th><th class="num">تكلفة الوحدة</th><th class="num">المبلغ</th><th>المورد</th><th>المرجع</th></tr></thead>
+        <tbody>${shown.map((e) => `<tr>
+          <td>${esc(e.date)}</td><td>${esc(e.project_no)} — ${esc(e.project_name)}</td>
+          <td>${esc(e.item_code)} — ${esc(e.item_name)}</td><td>${esc(e.description)}</td>
+          <td class="num">${fmt(e.quantity)}</td><td class="num">${fmt(e.unit_cost)}</td><td class="num">${fmt(e.amount)}</td>
+          <td>${esc(e.supplier)}</td><td>${esc(e.reference_no)}</td></tr>`).join("") || '<tr><td colspan="9" class="muted">لا توجد حركات ضمن الفلاتر.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+  } else if (repTab === "revenues") {
+    body.innerHTML = `
+    <div class="card">
+      <h2>الإيرادات — حسب المشروع</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>المشروع</th><th class="num">عدد الإيرادات</th><th class="num">الإجمالي</th></tr></thead>
+        <tbody>${d.revenuesByProject.map((x) => `<tr>
+          <td>${esc(x.number)} — ${esc(x.name)}</td><td class="num">${x.count}</td><td class="num">${fmt(x.amount)}</td></tr>`).join("") || '<tr><td colspan="3" class="muted">لا توجد إيرادات ضمن الفلاتر.</td></tr>'}</tbody>
+        <tfoot><tr><td style="font-weight:700">إجمالي الإيرادات</td><td></td><td class="num" style="font-weight:800">${fmt(d.totals.total_revenue)}</td></tr></tfoot>
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>تفاصيل الإيرادات</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>التاريخ</th><th>المشروع</th><th>البيان</th><th class="num">المبلغ</th></tr></thead>
+        <tbody>${d.revenues.map((r) => `<tr>
+          <td>${esc(r.date)}</td><td>${esc(r.project_no)} — ${esc(r.project_name)}</td><td>${esc(r.description)}</td>
+          <td class="num">${fmt(r.amount)}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">لا توجد إيرادات ضمن الفلاتر.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+  } else if (repTab === "alloc") {
+    const a = d.allocation;
+    body.innerHTML = `
+    <div class="card">
+      <div class="toolbar"><h2 style="margin:0">توزيع مجمع التكاليف غير المباشرة</h2><div class="spacer"></div><span class="muted">أساس التوزيع: ${esc(a.basis_label)} — يُحسب على حركات الفلاتر المحددة</span></div>
+      <div class="stats">
+        <div class="stat"><div class="lbl">مجمع غير المباشرة</div><div class="val">${fmt(a.pool)}</div></div>
+        <div class="stat"><div class="lbl">إجمالي المباشرة (الأساس)</div><div class="val">${fmt(a.total_direct)}</div></div>
+        <div class="stat"><div class="lbl">إجمالي الموزع</div><div class="val">${fmt(a.allocated_total)}</div></div>
+        <div class="stat"><div class="lbl">غير موزع</div><div class="val ${a.unallocated > 0 ? "neg" : ""}">${fmt(a.unallocated)}</div></div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>المشروع</th><th class="num">أساسه (مباشرة)</th><th class="num">النسبة</th><th class="num">النصيب</th></tr></thead>
+        <tbody>${a.rows.map((r) => `<tr>
+          <td>${esc(r.number)} — ${esc(r.name)}</td><td class="num">${fmt(r.basis)}</td>
+          <td class="num">${pct(r.pct)}</td><td class="num">${fmt(r.share)}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">لا توجد مشاريع ضمن الفلاتر.</td></tr>'}</tbody>
+        <tfoot><tr><td style="font-weight:700">الإجمالي</td>
+          <td class="num" style="font-weight:800">${fmt(a.total_direct)}</td><td></td>
+          <td class="num" style="font-weight:800">${fmt(a.allocated_total)}</td></tr></tfoot>
+      </table></div>
+      <p class="muted">يجب أن يساوي إجمالي الموزع المجمع تمامًا؛ وإن لم توجد تكاليف مباشرة يبقى المجمع «غير موزع» ولا يُنسب لمشروع بعينه.</p>
+    </div>`;
+  } else if (repTab === "variance") {
+    body.innerHTML = `
+    <div class="card">
+      <div class="toolbar"><h2 style="margin:0">تقرير انحراف الموازنة — تقديري مقابل فعلي</h2><div class="spacer"></div><span class="muted">الانحراف = التكلفة الفعلية − الموازنة التقديرية | نسبة الإنجاز بالتكلفة = الفعلية ÷ التقديرية</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>المشروع</th><th class="num">قيمة العقد</th><th class="num">الموازنة التقديرية</th><th class="num">التكلفة الفعلية</th><th class="num">الانحراف</th><th class="num">نسبة الانحراف</th><th class="num">استهلاك الميزانية</th><th class="num">نسبة الإنجاز</th><th class="num">الإيرادات</th><th class="num">صافي الربح</th><th class="num">الهامش</th><th>الحالة</th></tr></thead>
+        <tbody>${d.variance.map((r) => `<tr>
+          <td>${esc(r.number)} — ${esc(r.name)}</td><td class="num">${fmt(r.contract_value)}</td>
+          <td class="num">${fmt(r.estimated_budget)}</td><td class="num">${fmt(r.actual_cost)}</td>
+          <td class="num ${moneyClass(-r.variance)}">${fmt(r.variance)}</td><td class="num">${pct(r.variance_pct)}</td>
+          <td class="num">${pct(r.budget_use)}</td><td class="num">${pct(r.completion_pct)}</td>
+          <td class="num">${fmt(r.revenue)}</td><td class="num ${moneyClass(r.profit)}">${fmt(r.profit)}</td>
+          <td class="num">${pct(r.margin)}</td><td>${flagBadge(r.flag)}</td></tr>`).join("") || '<tr><td colspan="12" class="muted">لا توجد مشاريع ضمن الفلاتر.</td></tr>'}</tbody>
+      </table></div>
+      <p class="muted">انحراف سالب (بالأخضر) يعني توفيرًا عن الموازنة، وانحراف موجب (بالأحمر) يعني تجاوزًا لها.</p>
+    </div>`;
+  } else if (repTab === "cashflow") {
+    const c = d.cashflow;
+    body.innerHTML = `
+    <div class="card">
+      <div class="toolbar"><h2 style="margin:0">التدفق النقدي لكل مشروع</h2><div class="spacer"></div><span class="muted">صافي التدفق = المقبوضات (الإيرادات) − المدفوعات (التكاليف)</span></div>
+      <div class="stats">
+        <div class="stat"><div class="lbl">إجمالي الداخل (مقبوضات)</div><div class="val">${fmt(c.totals.inflow)}</div></div>
+        <div class="stat"><div class="lbl">إجمالي الخارج (مدفوعات)</div><div class="val">${fmt(c.totals.outflow)}</div></div>
+        <div class="stat"><div class="lbl">صافي التدفق</div><div class="val ${moneyClass(c.totals.net)}">${fmt(c.totals.net)}</div></div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>المشروع</th><th class="num">الداخل</th><th class="num">الخارج</th><th class="num">صافي التدفق</th></tr></thead>
+        <tbody>${c.by_project.map((x) => `<tr>
+          <td>${esc(x.number)} — ${esc(x.name)}</td><td class="num">${fmt(x.inflow)}</td>
+          <td class="num">${fmt(x.outflow)}</td><td class="num ${moneyClass(x.net)}">${fmt(x.net)}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">لا توجد مشاريع ضمن الفلاتر.</td></tr>'}</tbody>
+        <tfoot><tr><td style="font-weight:700">الإجمالي</td>
+          <td class="num" style="font-weight:800">${fmt(c.totals.inflow)}</td>
+          <td class="num" style="font-weight:800">${fmt(c.totals.outflow)}</td>
+          <td class="num ${moneyClass(c.totals.net)}" style="font-weight:800">${fmt(c.totals.net)}</td></tr></tfoot>
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>التدفق النقدي — شهريًا</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>الشهر</th><th class="num">الداخل</th><th class="num">الخارج</th><th class="num">صافي التدفق</th></tr></thead>
+        <tbody>${c.monthly.map((x) => `<tr>
+          <td>${esc(x.month)}</td><td class="num">${fmt(x.inflow)}</td>
+          <td class="num">${fmt(x.outflow)}</td><td class="num ${moneyClass(x.net)}">${fmt(x.net)}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">لا توجد حركات ضمن الفلاتر.</td></tr>'}</tbody>
+      </table></div>
+      <p class="muted">قد يكون التدفق سالبًا في بداية المشروع (الشركة تموّل التنفيذ قبل التحصيل) وموجبًا بعد التحصيل.</p>
+    </div>`;
+  } else if (repTab === "statement") {
+    if (!repFilters.project_id) {
+      body.innerHTML = `<div class="card"><p class="muted">اختر مشروعًا من الفلاتر أعلاه ثم اضغط «عرض التقارير» لعرض كشف حسابه.</p></div>`;
+    } else {
+      const p = projectsCache.find((x) => String(x.id) === String(repFilters.project_id));
+      const totIn = d.statement.reduce((a, m) => a + Number(m.inflow), 0);
+      const totOut = d.statement.reduce((a, m) => a + Number(m.outflow), 0);
+      body.innerHTML = `
+      <div class="card">
+        <div class="toolbar"><h2 style="margin:0">كشف حساب مشروع ${p ? esc(p.number) + " — " + esc(p.name) : ""}</h2><div class="spacer"></div><span class="muted">الرصيد = المقبوضات − المدفوعات (تراكمي)</span></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>التاريخ</th><th>النوع</th><th>البيان</th><th>المرجع</th><th>المورد</th><th class="num">داخل</th><th class="num">خارج</th><th class="num">الرصيد الجاري</th></tr></thead>
+          <tbody>${d.statement.map((m) => `<tr>
+            <td>${esc(m.date)}</td><td>${esc(m.type)}</td><td>${esc(m.description)}</td>
+            <td>${esc(m.reference)}</td><td>${esc(m.supplier)}</td>
+            <td class="num">${m.inflow ? fmt(m.inflow) : "—"}</td><td class="num">${m.outflow ? fmt(m.outflow) : "—"}</td>
+            <td class="num ${moneyClass(m.balance)}">${fmt(m.balance)}</td></tr>`).join("") || '<tr><td colspan="8" class="muted">لا توجد حركات لهذا المشروع ضمن الفلاتر.</td></tr>'}</tbody>
+          <tfoot><tr><td colspan="5" style="font-weight:700">الإجمالي</td>
+            <td class="num" style="font-weight:800">${fmt(totIn)}</td>
+            <td class="num" style="font-weight:800">${fmt(totOut)}</td>
+            <td class="num ${moneyClass(totIn - totOut)}" style="font-weight:800">${fmt(totIn - totOut)}</td></tr></tfoot>
+        </table></div>
+      </div>`;
+    }
+  }
+  updatePrintHeader();
+}
+function exportRepCsv() {
+  if (!repData) return;
+  const d = repData;
+  if (repTab === "profit") {
+    const head = ["رقم المشروع", "اسم المشروع", "العميل", "قيمة العقد", "الميزانية التقديرية", "تكاليف مباشرة", "حصة غير مباشرة", "إجمالي التكلفة", "الإيرادات", "مجمل الربح", "هامش مجمل %", "صافي الربح", "الهامش %", "استهلاك الميزانية %", "الحالة"];
+    const lines = d.profitability.rows.map((r) => [r.number, r.name, r.client, r.contract_value, r.estimated_budget, r.direct, r.indirect_share, r.total_cost, r.revenue, r.gross_profit, (r.gross_margin * 100).toFixed(2), r.profit, (r.margin * 100).toFixed(2), (r.budget_use * 100).toFixed(2), r.status].map(csvCell).join(","));
+    lines.push("");
+    lines.push("مجمع التكاليف غير المباشرة," + d.profitability.totals.indirect_pool);
+    lines.push("إجمالي الإيرادات," + d.profitability.totals.total_revenue);
+    lines.push("إجمالي التكاليف," + d.profitability.totals.total_cost);
+    lines.push("صافي الربح الكلي," + d.profitability.totals.total_profit);
+    csvDownload("kma-costing-profit-report.csv", head, lines);
+  } else if (repTab === "costs") {
+    const head = ["التاريخ", "المشروع", "البند", "نوع البند", "البيان", "الكمية", "تكلفة الوحدة", "المبلغ", "المورد", "المرجع"];
+    const lines = d.entries.map((e) => [e.date, e.project_no + " — " + e.project_name, e.item_code + " — " + e.item_name, e.item_kind, e.description, e.quantity, e.unit_cost, e.amount, e.supplier, e.reference_no].map(csvCell).join(","));
+    lines.push("");
+    lines.push("إجمالي مباشرة," + d.totals.direct);
+    lines.push("إجمالي غير مباشرة," + d.totals.indirect);
+    lines.push("إجمالي التكاليف," + d.totals.total_cost);
+    csvDownload("kma-costing-cost-details.csv", head, lines);
+  } else if (repTab === "revenues") {
+    const head = ["التاريخ", "المشروع", "البيان", "المبلغ"];
+    const lines = d.revenues.map((r) => [r.date, r.project_no + " — " + r.project_name, r.description, r.amount].map(csvCell).join(","));
+    lines.push("");
+    lines.push("إجمالي الإيرادات," + d.totals.total_revenue);
+    csvDownload("kma-costing-revenues.csv", head, lines);
+  } else if (repTab === "alloc") {
+    const head = ["المشروع", "أساس التوزيع (مباشرة)", "النسبة %", "النصيب"];
+    const lines = d.allocation.rows.map((r) => [r.number + " — " + r.name, r.basis, (r.pct * 100).toFixed(2), r.share].map(csvCell).join(","));
+    lines.push("");
+    lines.push("مجمع غير المباشرة," + d.allocation.pool);
+    lines.push("إجمالي الموزع," + d.allocation.allocated_total);
+    lines.push("غير موزع," + d.allocation.unallocated);
+    csvDownload("kma-costing-allocation.csv", head, lines);
+  } else if (repTab === "variance") {
+    const head = ["المشروع", "قيمة العقد", "الموازنة التقديرية", "التكلفة الفعلية", "الانحراف", "نسبة الانحراف %", "استهلاك الميزانية %", "نسبة الإنجاز %", "الإيرادات", "صافي الربح", "الهامش %", "الحالة"];
+    const lines = d.variance.map((r) => [r.number + " — " + r.name, r.contract_value, r.estimated_budget, r.actual_cost, r.variance, (r.variance_pct * 100).toFixed(2), (r.budget_use * 100).toFixed(2), (r.completion_pct * 100).toFixed(2), r.revenue, r.profit, (r.margin * 100).toFixed(2), r.flag].map(csvCell).join(","));
+    csvDownload("kma-costing-budget-variance.csv", head, lines);
+  } else if (repTab === "cashflow") {
+    const head = ["المشروع", "الداخل (مقبوضات)", "الخارج (مدفوعات)", "صافي التدفق"];
+    const lines = d.cashflow.by_project.map((x) => [x.number + " — " + x.name, x.inflow, x.outflow, x.net].map(csvCell).join(","));
+    lines.push("");
+    lines.push("الشهر,الداخل,الخارج,صافي التدفق");
+    d.cashflow.monthly.forEach((x) => lines.push([x.month, x.inflow, x.outflow, x.net].join(",")));
+    lines.push("");
+    lines.push("إجمالي الداخل," + d.cashflow.totals.inflow);
+    lines.push("إجمالي الخارج," + d.cashflow.totals.outflow);
+    lines.push("صافي التدفق," + d.cashflow.totals.net);
+    csvDownload("kma-costing-cashflow.csv", head, lines);
+  } else if (repTab === "statement") {
+    if (!repFilters.project_id) { alert("اختر مشروعًا أولًا من الفلاتر."); return; }
+    const head = ["التاريخ", "النوع", "البيان", "المرجع", "المورد", "داخل", "خارج", "الرصيد الجاري"];
+    const lines = d.statement.map((m) => [m.date, m.type, m.description, m.reference, m.supplier, m.inflow, m.outflow, m.balance].map(csvCell).join(","));
+    csvDownload("kma-costing-project-statement.csv", head, lines);
+  }
 }
 
 /* ---------- البدء ---------- */

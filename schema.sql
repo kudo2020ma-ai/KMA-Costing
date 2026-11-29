@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS kcost_revenues (
 CREATE INDEX IF NOT EXISTS kcost_entries_project_idx ON kcost_cost_entries (project_id);
 CREATE INDEX IF NOT EXISTS kcost_entries_item_idx ON kcost_cost_entries (item_id);
 CREATE INDEX IF NOT EXISTS kcost_revenues_project_idx ON kcost_revenues (project_id);
+-- فهارس أُضيفت مع شاشة «تقارير بيانات» (v1.1) لتصفية الحركات والإيرادات
+-- بالفترة والمورد دون مسح كامل للجداول. إضافات متوافقة فقط (IF NOT EXISTS)
+-- ولا تغيّر أي جدول أو بيانات؛ تُطبَّق بإعادة تنفيذ هذا الملف مرة واحدة.
+CREATE INDEX IF NOT EXISTS kcost_entries_date_idx ON kcost_cost_entries (date);
+CREATE INDEX IF NOT EXISTS kcost_entries_supplier_idx ON kcost_cost_entries (supplier);
+CREATE INDEX IF NOT EXISTS kcost_revenues_date_idx ON kcost_revenues (date);
 
 INSERT INTO kcost_settings (key, value, description) VALUES
   ('company_name', 'شركة بصمة المشاعر المتطورة', 'اسم الشركة'),
