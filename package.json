@@ -1,0 +1,1 @@
+{"dependencies":{"pg":"^8.13.0"},"description":"نظام تكاليف KMA — موقع Vercel + Neon Postgres","engines":{"node":">=18"},"name":"kcost-website","private":true,"scripts":{"start":"node local-server.js","test":"node tests/test-local.js"},"version":"1.0.0"}

@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>نظام تكاليف KMA</title>
+<style>
+:root{
+  --navy:#0f2a4a; --navy2:#14335f; --gold:#c9a227; --gold2:#b08d1e;
+  --teal:#0e7c7b; --bg:#f4f2ec; --card:#ffffff; --text:#1c2733; --muted:#6b7a8a;
+  --border:#dfe3e8; --danger:#b3261e; --ok:#1e7d32;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:"IBM Plex Sans Arabic","Segoe UI",Tahoma,Arial,sans-serif;background:var(--bg);color:var(--text);font-size:15px;line-height:1.6}
+.hidden{display:none !important}
+button{font-family:inherit;cursor:pointer}
+input,select,textarea{font-family:inherit;font-size:15px;padding:9px 11px;border:1px solid var(--border);border-radius:8px;background:#fff;width:100%}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--gold);border-color:var(--gold)}
+label{display:block;font-weight:600;margin:10px 0 4px}
+.btn{display:inline-block;border:0;border-radius:8px;padding:10px 18px;font-weight:700;font-size:15px}
+.btn-gold{background:var(--gold);color:#fff}
+.btn-gold:hover{background:var(--gold2)}
+.btn-navy{background:var(--navy);color:#fff}
+.btn-navy:hover{background:var(--navy2)}
+.btn-ghost{background:#fff;border:1px solid var(--border);color:var(--navy)}
+.btn-danger{background:var(--danger);color:#fff}
+.btn-sm{padding:6px 12px;font-size:13px;border-radius:6px}
+.muted{color:var(--muted);font-size:13px}
+.err{background:#fdecea;color:var(--danger);border:1px solid #f5c6cb;border-radius:8px;padding:10px 12px;margin:10px 0}
+.okmsg{background:#e6f4ea;color:var(--ok);border:1px solid #a3d9a5;border-radius:8px;padding:10px 12px;margin:10px 0}
+
+/* شاشة الدخول */
+.login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:linear-gradient(160deg,var(--navy) 0%,var(--navy2) 60%,#0b1e33 100%)}
+.login-card{background:#fff;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.35);width:100%;max-width:420px;padding:32px 28px}
+.login-card h1{margin:0 0 4px;color:var(--navy);font-size:26px;text-align:center}
+.login-card .sub{text-align:center;color:var(--muted);margin:0 0 20px}
+.login-card .brand{text-align:center;color:var(--gold);font-weight:700;margin-bottom:6px}
+.pw-wrap{position:relative}
+.pw-wrap input{padding-left:44px}
+.pw-wrap .eye{position:absolute;left:6px;top:50%;transform:translateY(-50%);border:0;background:transparent;font-size:18px;color:var(--muted);padding:6px}
+.login-card .btn{width:100%;margin-top:16px;padding:12px}
+
+/* التطبيق */
+header.appbar{background:var(--navy);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header.appbar .title{font-size:19px;font-weight:800}
+header.appbar .title span{color:var(--gold)}
+header.appbar .spacer{flex:1}
+header.appbar .user{font-size:13px;opacity:.9}
+.tabs{background:#fff;border-bottom:2px solid var(--gold);display:flex;gap:4px;overflow-x:auto;padding:0 8px;scrollbar-width:thin}
+.tabs button{border:0;background:transparent;padding:12px 14px;font-size:15px;font-weight:700;color:var(--navy);white-space:nowrap;border-bottom:3px solid transparent}
+.tabs button.active{color:var(--gold2);border-bottom-color:var(--gold)}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px}
+.card h2{margin:0 0 12px;color:var(--navy);font-size:19px}
+.card h3{margin:14px 0 8px;color:var(--navy);font-size:16px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.row>*{flex:1;min-width:160px}
+.row .grow{flex:2}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.toolbar .spacer{flex:1}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:#fff;border:1px solid var(--border);border-right:4px solid var(--gold);border-radius:10px;padding:14px}
+.stat .lbl{color:var(--muted);font-size:13px}
+.stat .val{font-size:22px;font-weight:800;color:var(--navy);direction:ltr;text-align:right}
+.stat .val small{font-size:13px;color:var(--muted)}
+.table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:10px}
+table{width:100%;border-collapse:collapse;background:#fff;min-width:640px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+th{background:var(--navy);color:#fff;font-size:13px}
+tr:last-child td{border-bottom:0}
+tr:hover td{background:#faf7ec}
+td.num,th.num{text-align:left;direction:ltr}
+td.actions{white-space:nowrap}
+.badge{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:700}
+.badge-active{background:#e6f4ea;color:var(--ok)}
+.badge-done{background:#e8eaf6;color:#283593}
+.badge-stop{background:#fce8e6;color:var(--danger)}
+.badge-cancel{background:#f5f5f5;color:var(--muted)}
+.pos{color:var(--ok);font-weight:700}
+.neg{color:var(--danger);font-weight:700}
+canvas.chart{width:100%;height:220px;display:block}
+footer{text-align:center;color:var(--muted);font-size:12px;padding:16px}
+@media (max-width:640px){
+  body{font-size:14px}
+  main{padding:10px}
+  .card{padding:12px}
+  .tabs button{padding:10px 10px;font-size:14px}
+  .stat .val{font-size:18px}
+}
+</style>
+</head>
+<body>
+
+<!-- شاشة الدخول -->
+<div id="loginScreen" class="login-wrap hidden">
+  <div class="login-card">
+    <div class="brand">شركة بصمة المشاعر المتطورة</div>
+    <h1>نظام تكاليف KMA</h1>
+    <p class="sub">محاسبة تكاليف المشاريع ومراكز التكلفة</p>
+    <div id="loginError" class="err hidden"></div>
+    <form id="loginForm">
+      <label for="username">اسم المستخدم</label>
+      <input id="username" name="username" autocomplete="username" placeholder="اسم المستخدم">
+      <label for="password">كلمة المرور</label>
+      <div class="pw-wrap">
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="كلمة المرور">
+        <button type="button" class="eye" id="togglePw" title="إظهار / إخفاء">👁</button>
+      </div>
+      <button type="submit" class="btn btn-gold" id="loginBtn">دخول</button>
+    </form>
+    <p class="muted" style="text-align:center;margin-top:14px">الدخول الافتراضي: مدير النظام — 1 / 1</p>
+  </div>
+</div>
+
+<!-- التطبيق -->
+<div id="appScreen" class="hidden">
+  <header class="appbar">
+    <div class="title">نظام تكاليف <span>KMA</span></div>
+    <div class="muted" style="color:#d7dee8" id="companyLine"></div>
+    <div class="spacer"></div>
+    <div class="user" id="userLine"></div>
+    <button class="btn btn-ghost btn-sm" id="logoutBtn">تسجيل الخروج</button>
+  </header>
+  <nav class="tabs" id="tabs">
+    <button data-section="dashboard" class="active">لوحة القيادة</button>
+    <button data-section="projects">المشاريع</button>
+    <button data-section="items">بنود التكلفة</button>
+    <button data-section="entries">سجل التكاليف</button>
+    <button data-section="revenues">الإيرادات</button>
+    <button data-section="reports">التقارير</button>
+  </nav>
+  <main id="main"></main>
+  <footer>نظام تكاليف KMA — شركة بصمة المشاعر المتطورة</footer>
+</div>
+
+<script>
+"use strict";
+/* ---------- أدوات ---------- */
+const $ = (s) => document.querySelector(s);
+const TOKEN_KEY = "kcost_token";
+let token = localStorage.getItem(TOKEN_KEY) || "";
+let currentUser = null;
+let settings = { company_name: "شركة بصمة المشاعر المتطورة", currency: "ر.س" };
+let projectsCache = [];
+let itemsCache = [];
+let currentSection = "dashboard";
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function fmt(n) {
+  const v = Number(n) || 0;
+  return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function pct(x) {
+  return ((Number(x) || 0) * 100).toFixed(1) + "%";
+}
+function todayStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+function statusBadge(s) {
+  const map = { "نشط": "badge-active", "مكتمل": "badge-done", "متوقف": "badge-stop", "ملغي": "badge-cancel" };
+  return `<span class="badge ${map[s] || "badge-cancel"}">${esc(s)}</span>`;
+}
+function moneyClass(n) {
+  return (Number(n) || 0) >= 0 ? "pos" : "neg";
+}
+
+async function api(action, args, opts) {
+  opts = opts || {};
+  const headers = { "Content-Type": "application/json" };
+  if (!opts.public && token) headers["Authorization"] = "Bearer " + token;
+  const res = await fetch("/api/actions", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ action, args: args || {} }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401) { logout(); throw new Error("انتهت الجلسة — سجّل الدخول من جديد"); }
+    throw new Error((body.error && body.error.message) || ("خطأ " + res.status));
+  }
+  return body.data;
+}
+
+/* ---------- الدخول ---------- */
+function showLogin(msg) {
+  $("#appScreen").classList.add("hidden");
+  $("#loginScreen").classList.remove("hidden");
+  if (msg) {
+    const e = $("#loginError");
+    e.textContent = msg;
+    e.classList.remove("hidden");
+  } else {
+    $("#loginError").classList.add("hidden");
+  }
+}
+function showApp() {
+  $("#loginScreen").classList.add("hidden");
+  $("#appScreen").classList.remove("hidden");
+  $("#userLine").textContent = currentUser ? (currentUser.fullName + " (" + currentUser.username + ")") : "";
+  $("#companyLine").textContent = settings.company_name || "";
+}
+function logout() {
+  token = "";
+  currentUser = null;
+  localStorage.removeItem(TOKEN_KEY);
+  showLogin();
+}
+
+$("#togglePw").addEventListener("click", () => {
+  const p = $("#password");
+  p.type = p.type === "password" ? "text" : "password";
+});
+$("#loginForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const btn = $("#loginBtn");
+  btn.disabled = true;
+  btn.textContent = "جارٍ الدخول…";
+  try {
+    const data = await api("login", { username: $("#username").value.trim(), password: $("#password").value }, { public: true });
+    token = data.token;
+    currentUser = data.user;
+    localStorage.setItem(TOKEN_KEY, token);
+    await loadSettings();
+    showApp();
+    await showSection("dashboard");
+  } catch (e) {
+    showLogin(e.message || "اسم المستخدم أو كلمة المرور غير صحيحة");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "دخول";
+  }
+});
+$("#logoutBtn").addEventListener("click", logout);
+
+async function loadSettings() {
+  try {
+    const d = await api("getSettings", {});
+    if (d.settings) settings = Object.assign(settings, d.settings);
+  } catch (e) { /* يبقى الافتراضي */ }
+}
+
+/* ---------- التنقل ---------- */
+document.querySelectorAll("#tabs button").forEach((b) => {
+  b.addEventListener("click", () => showSection(b.dataset.section));
+});
+async function showSection(name) {
+  currentSection = name;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.section === name));
+  const main = $("#main");
+  main.innerHTML = '<div class="card"><p class="muted">جارٍ التحميل…</p></div>';
+  try {
+    if (name === "dashboard") await renderDashboard(main);
+    else if (name === "projects") await renderProjects(main);
+    else if (name === "items") await renderItems(main);
+    else if (name === "entries") await renderEntries(main);
+    else if (name === "revenues") await renderRevenues(main);
+    else if (name === "reports") await renderReports(main);
+  } catch (e) {
+    main.innerHTML = '<div class="card"><div class="err">' + esc(e.message || "حدث خطأ") + '</div></div>';
+  }
+}
+async function refreshCaches() {
+  const [p, i] = await Promise.all([api("listProjects", {}), api("listCostItems", {})]);
+  projectsCache = p.projects || [];
+  itemsCache = i.items || [];
+}
+function projectOptions(selected) {
+  return projectsCache.map((p) => `<option value="${p.id}" ${String(p.id) === String(selected) ? "selected" : ""}>${esc(p.number)} — ${esc(p.name)}</option>`).join("");
+}
+function itemOptions(selected, kind) {
+  const list = kind ? itemsCache.filter((i) => i.kind === kind) : itemsCache;
+  return list.map((i) => `<option value="${i.id}" ${String(i.id) === String(selected) ? "selected" : ""}>${esc(i.code)} — ${esc(i.name)} (${esc(i.kind)})</option>`).join("");
+}
+
+/* ---------- لوحة القيادة ---------- */
+async function renderDashboard(main) {
+  const d = await api("getDashboard", {});
+  const cur = settings.currency || "ر.س";
+  main.innerHTML = `
+  <div class="stats">
+    <div class="stat"><div class="lbl">المشاريع</div><div class="val">${d.projects} <small>(${d.active_projects} نشط)</small></div></div>
+    <div class="stat"><div class="lbl">إجمالي الإيرادات (${esc(cur)})</div><div class="val">${fmt(d.total_revenue)}</div></div>
+    <div class="stat"><div class="lbl">إجمالي التكاليف (${esc(cur)})</div><div class="val">${fmt(d.total_cost)}</div></div>
+    <div class="stat"><div class="lbl">صافي الربح (${esc(cur)})</div><div class="val ${moneyClass(d.total_profit)}">${fmt(d.total_profit)}</div></div>
+    <div class="stat"><div class="lbl">متوسط الهامش</div><div class="val">${pct(d.avg_margin)}</div></div>
+    <div class="stat"><div class="lbl">مجمع غير المباشرة (${esc(cur)})</div><div class="val">${fmt(d.indirect_pool)}</div></div>
+  </div>
+  <div class="card">
+    <h2>صافي الربح لكل مشروع</h2>
+    <canvas id="profitChart" class="chart"></canvas>
+    <p class="muted" id="chartNote"></p>
+  </div>
+  <div class="card">
+    <h2>أبرز المشاريع</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>المشروع</th><th>العميل</th><th>الحالة</th><th class="num">التكلفة الإجمالية</th><th class="num">الإيرادات</th><th class="num">صافي الربح</th><th class="num">الهامش</th></tr></thead>
+      <tbody>${(d.top_projects || []).map((r) => `<tr>
+        <td>${esc(r.number)} — ${esc(r.name)}</td><td>${esc(r.client)}</td><td>${statusBadge(r.status)}</td>
+        <td class="num">${fmt(r.total_cost)}</td><td class="num">${fmt(r.revenue)}</td>
+        <td class="num ${moneyClass(r.profit)}">${fmt(r.profit)}</td><td class="num">${pct(r.margin)}</td></tr>`).join("") || '<tr><td colspan="7" class="muted">لا توجد مشاريع بعد — أضف مشروعًا من قسم المشاريع.</td></tr>'}</tbody>
+    </table></div>
+  </div>`;
+  drawProfitChart(d.top_projects || []);
+}
+function drawProfitChart(rows) {
+  const cv = $("#profitChart");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.clientWidth || 600, H = 220;
+  cv.width = W; cv.height = H;
+  ctx.clearRect(0, 0, W, H);
+  if (!rows.length) { $("#chartNote").textContent = "لا توجد بيانات بعد."; return; }
+  const max = Math.max.apply(null, rows.map((r) => Math.abs(r.profit)).concat([1]));
+  const bw = Math.min(64, (W - 40) / rows.length - 16);
+  const zeroY = H - 30 - (H - 60) * 0.5;
+  ctx.strokeStyle = "#dfe3e8"; ctx.beginPath(); ctx.moveTo(20, zeroY); ctx.lineTo(W - 20, zeroY); ctx.stroke();
+  rows.forEach((r, idx) => {
+    const x = 30 + idx * ((W - 60) / rows.length) + ((W - 60) / rows.length - bw) / 2;
+    const h = (Math.abs(r.profit) / max) * (H - 70);
+    const y = r.profit >= 0 ? zeroY - h : zeroY;
+    ctx.fillStyle = r.profit >= 0 ? "#0e7c7b" : "#b3261e";
+    ctx.fillRect(x, y, bw, Math.max(h, 2));
+    ctx.fillStyle = "#1c2733"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(fmt(r.profit), x + bw / 2, r.profit >= 0 ? y - 6 : y + h + 14);
+    ctx.fillText(r.number, x + bw / 2, H - 10);
+  });
+  $("#chartNote").textContent = "صافي الربح (ر.س) لكل مشروع — الأخضر ربح والأحمر خسارة.";
+}
+
+/* ---------- المشاريع ---------- */
+async function renderProjects(main) {
+  await refreshCaches();
+  main.innerHTML = `
+  <div class="card">
+    <div class="toolbar"><h2 style="margin:0">المشاريع — مراكز التكلفة</h2><div class="spacer"></div>
+    <button class="btn btn-gold" id="addProjectBtn">+ مشروع جديد</button></div>
+    <div id="projectFormSlot"></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>الرقم</th><th>اسم المشروع</th><th>العميل</th><th class="num">قيمة العقد</th><th class="num">الميزانية التقديرية</th><th>الحالة</th><th>إجراءات</th></tr></thead>
+      <tbody>${projectsCache.map((p) => `<tr>
+        <td>${esc(p.number)}</td><td>${esc(p.name)}</td><td>${esc(p.client)}</td>
+        <td class="num">${fmt(p.contract_value)}</td><td class="num">${fmt(p.estimated_budget)}</td>
+        <td>${statusBadge(p.status)}</td>
+        <td class="actions">
+          <button class="btn btn-ghost btn-sm" data-edit="${p.id}">تعديل</button>
+          <button class="btn btn-danger btn-sm" data-del="${p.id}">حذف</button>
+        </td></tr>`).join("") || '<tr><td colspan="7" class="muted">لا توجد مشاريع بعد.</td></tr>'}</tbody>
+    </table></div>
+  </div>`;
+  $("#addProjectBtn").onclick = () => projectForm(null);
+  main.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => projectForm(projectsCache.find((p) => p.id === Number(b.dataset.edit)))));
+  main.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+    const p = projectsCache.find((x) => x.id === Number(b.dataset.del));
+    if (!confirm("حذف المشروع «" + p.name + "» (" + p.number + ")؟")) return;
+    try { await api("deleteProject", { id: p.id }); await showSection("projects"); }
+    catch (e) { alert(e.message); }
+  }));
+}
+function projectForm(p) {
+  const slot = $("#projectFormSlot");
+  const isNew = !p;
+  slot.innerHTML = `<div class="card" style="background:#faf7ec">
+    <h3>${isNew ? "مشروع جديد" : "تعديل المشروع " + esc(p.number)}</h3>
+    <div id="pfErr" class="err hidden"></div>
+    <div class="row">
+      <div class="grow"><label>اسم المشروع *</label><input id="pfName" value="${esc(p ? p.name : "")}"></div>
+      <div><label>العميل</label><input id="pfClient" value="${esc(p ? p.client : "")}"></div>
+    </div>
+    <div class="row">
+      <div><label>قيمة العقد</label><input id="pfContract" type="number" step="0.01" min="0" value="${p ? p.contract_value : 0}"></div>
+      <div><label>الميزانية التقديرية</label><input id="pfBudget" type="number" step="0.01" min="0" value="${p ? p.estimated_budget : 0}"></div>
+      <div><label>الحالة</label><select id="pfStatus">${["نشط", "مكتمل", "متوقف", "ملغي"].map((s) => `<option ${p && p.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+    </div>
+    <div class="toolbar" style="margin-top:14px">
+      <button class="btn btn-navy" id="pfSave">حفظ</button>
+      <button class="btn btn-ghost" id="pfCancel">إلغاء</button>
+    </div></div>`;
+  $("#pfCancel").onclick = () => (slot.innerHTML = "");
+  $("#pfSave").onclick = async () => {
+    const args = {
+      name: $("#pfName").value, client: $("#pfClient").value,
+      contract_value: Number($("#pfContract").value || 0),
+      estimated_budget: Number($("#pfBudget").value || 0),
+      status: $("#pfStatus").value,
+    };
+    try {
+      if (isNew) await api("createProject", args);
+      else await api("updateProject", Object.assign({ id: p.id }, args));
+      await showSection("projects");
+    } catch (e) {
+      const el = $("#pfErr");
+      el.textContent = e.message;
+      el.classList.remove("hidden");
+    }
+  };
+  $("#pfName").focus();
+}
+
+/* ---------- بنود التكلفة ---------- */
+async function renderItems(main) {
+  await refreshCaches();
+  main.innerHTML = `
+  <div class="card">
+    <div class="toolbar"><h2 style="margin:0">بنود التكلفة</h2><div class="spacer"></div>
+    <button class="btn btn-ghost" id="suggestBtn">إضافة اقتراحات جاهزة</button>
+    <button class="btn btn-gold" id="addItemBtn">+ بند جديد</button></div>
+    <div id="itemFormSlot"></div>
+    <div id="itemMsg"></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>الكود</th><th>اسم البند</th><th>النوع</th><th>الوحدة</th><th class="num">التكلفة الافتراضية</th><th>إجراءات</th></tr></thead>
+      <tbody>${itemsCache.map((i) => `<tr>
+        <td>${esc(i.code)}</td><td>${esc(i.name)}</td><td>${esc(i.kind)}</td><td>${esc(i.unit)}</td>
+        <td class="num">${fmt(i.default_cost)}</td>
+        <td class="actions">
+          <button class="btn btn-ghost btn-sm" data-edit="${i.id}">تعديل</button>
+          <button class="btn btn-danger btn-sm" data-del="${i.id}">حذف</button>
+        </td></tr>`).join("") || '<tr><td colspan="6" class="muted">لا توجد بنود بعد — أضف بندًا أو استخدم الاقتراحات الجاهزة.</td></tr>'}</tbody>
+    </table></div>
+  </div>`;
+  $("#addItemBtn").onclick = () => itemForm(null);
+  $("#suggestBtn").onclick = async () => {
+    try {
+      const d = await api("addSuggestedItems", {});
+      $("#itemMsg").innerHTML = '<div class="okmsg">تمت إضافة ' + d.added + ' بندًا جاهزًا.</div>';
+      await showSection("items");
+    } catch (e) { alert(e.message); }
+  };
+  main.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => itemForm(itemsCache.find((i) => i.id === Number(b.dataset.edit)))));
+  main.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+    const it = itemsCache.find((x) => x.id === Number(b.dataset.del));
+    if (!confirm("حذف البند «" + it.name + "» (" + it.code + ")؟")) return;
+    try { await api("deleteCostItem", { id: it.id }); await showSection("items"); }
+    catch (e) { alert(e.message); }
+  }));
+}
+function itemForm(it) {
+  const slot = $("#itemFormSlot");
+  const isNew = !it;
+  slot.innerHTML = `<div class="card" style="background:#faf7ec">
+    <h3>${isNew ? "بند جديد" : "تعديل البند " + esc(it.code)}</h3>
+    <div id="ifErr" class="err hidden"></div>
+    <div class="row">
+      <div class="grow"><label>اسم البند *</label><input id="ifName" value="${esc(it ? it.name : "")}"></div>
+      <div><label>النوع</label><select id="ifKind"><option ${it && it.kind === "مباشر" ? "selected" : ""}>مباشر</option><option ${it && it.kind === "غير مباشر" ? "selected" : ""}>غير مباشر</option></select></div>
+      <div><label>الوحدة</label><input id="ifUnit" value="${esc(it ? it.unit : "وحدة")}"></div>
+      <div><label>التكلفة الافتراضية</label><input id="ifCost" type="number" step="0.01" min="0" value="${it ? it.default_cost : 0}"></div>
+    </div>
+    <div class="toolbar" style="margin-top:14px">
+      <button class="btn btn-navy" id="ifSave">حفظ</button>
+      <button class="btn btn-ghost" id="ifCancel">إلغاء</button>
+    </div></div>`;
+  $("#ifCancel").onclick = () => (slot.innerHTML = "");
+  $("#ifSave").onclick = async () => {
+    const args = { name: $("#ifName").value, kind: $("#ifKind").value, unit: $("#ifUnit").value, default_cost: Number($("#ifCost").value || 0) };
+    try {
+      if (isNew) await api("createCostItem", args);
+      else await api("updateCostItem", Object.assign({ id: it.id }, args));
+      await showSection("items");
+    } catch (e) {
+      const el = $("#ifErr");
+      el.textContent = e.message;
+      el.classList.remove("hidden");
+    }
+  };
+  $("#ifName").focus();
+}
+
+/* ---------- سجل التكاليف ---------- */
+async function renderEntries(main) {
+  await refreshCaches();
+  main.innerHTML = `
+  <div class="card">
+    <div class="toolbar"><h2 style="margin:0">سجل التكاليف</h2><div class="spacer"></div>
+    <button class="btn btn-gold" id="addEntryBtn">+ حركة جديدة</button></div>
+    <div id="entryFormSlot"></div>
+    <div class="row" style="margin-bottom:12px">
+      <div><label>المشروع</label><select id="fltProject"><option value="">كل المشاريع</option>${projectOptions("")}</select></div>
+      <div><label>البند</label><select id="fltItem"><option value="">كل البنود</option>${itemOptions("")}</select></div>
+      <div><label>بحث (بيان / مورد / مرجع)</label><input id="fltTerm" placeholder="ابحث…"></div>
+      <div><label>&nbsp;</label><button class="btn btn-navy" id="fltBtn" style="width:100%">تصفية</button></div>
+    </div>
+    <div id="entriesTable"></div>
+  </div>`;
+  $("#addEntryBtn").onclick = () => entryForm(null);
+  const load = async () => {
+    const d = await api("listCostEntries", {
+      project_id: $("#fltProject").value ? Number($("#fltProject").value) : undefined,
+      item_id: $("#fltItem").value ? Number($("#fltItem").value) : undefined,
+      term: $("#fltTerm").value.trim(),
+    });
+    const rows = d.entries || [];
+    $("#entriesTable").innerHTML = `<div class="table-wrap"><table>
+      <thead><tr><th>التاريخ</th><th>المشروع</th><th>البند</th><th>البيان</th><th class="num">الكمية</th><th class="num">تكلفة الوحدة</th><th class="num">المبلغ</th><th>المورد</th><th>المرجع</th><th>إجراءات</th></tr></thead>
+      <tbody>${rows.map((e) => `<tr>
+        <td>${esc(e.date)}</td><td>${esc(e.project_no)} — ${esc(e.project_name)}</td>
+        <td>${esc(e.item_code)} — ${esc(e.item_name)}</td><td>${esc(e.description)}</td>
+        <td class="num">${fmt(e.quantity)}</td><td class="num">${fmt(e.unit_cost)}</td><td class="num">${fmt(e.amount)}</td>
+        <td>${esc(e.supplier)}</td><td>${esc(e.reference_no)}</td>
+        <td class="actions">
+          <button class="btn btn-ghost btn-sm" data-edit="${e.id}">تعديل</button>
+          <button class="btn btn-danger btn-sm" data-del="${e.id}">حذف</button>
+        </td></tr>`).join("") || '<tr><td colspan="10" class="muted">لا توجد حركات مطابقة.</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="6" style="font-weight:700">الإجمالي</td><td class="num" style="font-weight:800">${fmt(rows.reduce((a, e) => a + Number(e.amount), 0))}</td><td colspan="3"></td></tr></tfoot>
+    </table></div>`;
+    $("#entriesTable").querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => entryForm(rows.find((e) => e.id === Number(b.dataset.edit)), load)));
+    $("#entriesTable").querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+      if (!confirm("حذف هذه الحركة؟")) return;
+      try { await api("deleteCostEntry", { id: Number(b.dataset.del) }); await load(); }
+      catch (e) { alert(e.message); }
+    }));
+  };
+  $("#fltBtn").onclick = load;
+  await load();
+}
+function entryForm(e, reload) {
+  const slot = $("#entryFormSlot");
+  const isNew = !e;
+  slot.innerHTML = `<div class="card" style="background:#faf7ec">
+    <h3>${isNew ? "حركة تكلفة جديدة" : "تعديل الحركة"}</h3>
+    <div id="efErr" class="err hidden"></div>
+    <div class="row">
+      <div><label>المشروع *</label><select id="efProject">${projectOptions(e ? e.project_id : "")}</select></div>
+      <div><label>بند التكلفة *</label><select id="efItem">${itemOptions(e ? e.item_id : "")}</select></div>
+    </div>
+    <div class="row">
+      <div class="grow"><label>البيان</label><input id="efDesc" value="${esc(e ? e.description : "")}"></div>
+      <div><label>الكمية *</label><input id="efQty" type="number" step="0.001" min="0" value="${e ? e.quantity : 1}"></div>
+      <div><label>تكلفة الوحدة *</label><input id="efUnit" type="number" step="0.01" min="0" value="${e ? e.unit_cost : 0}"></div>
+    </div>
+    <div class="row">
+      <div><label>المورد</label><input id="efSupplier" value="${esc(e ? e.supplier : "")}"></div>
+      <div><label>رقم المرجع</label><input id="efRef" value="${esc(e ? e.reference_no : "")}"></div>
+      <div><label>التاريخ</label><input id="efDate" type="date" value="${e ? e.date : todayStr()}"></div>
+    </div>
+    <p class="muted">المبلغ = الكمية × تكلفة الوحدة (يُحسب تلقائيًا).</p>
+    <div class="toolbar">
+      <button class="btn btn-navy" id="efSave">حفظ</button>
+      <button class="btn btn-ghost" id="efCancel">إلغاء</button>
+    </div></div>`;
+  $("#efCancel").onclick = () => (slot.innerHTML = "");
+  $("#efSave").onclick = async () => {
+    const args = {
+      project_id: Number($("#efProject").value), item_id: Number($("#efItem").value),
+      description: $("#efDesc").value, quantity: Number($("#efQty").value || 0),
+      unit_cost: Number($("#efUnit").value || 0), supplier: $("#efSupplier").value,
+      reference_no: $("#efRef").value, date: $("#efDate").value,
+    };
+    try {
+      if (isNew) await api("createCostEntry", args);
+      else await api("updateCostEntry", Object.assign({ id: e.id }, args));
+      slot.innerHTML = "";
+      if (reload) await reload();
+    } catch (err) {
+      const el = $("#efErr");
+      el.textContent = err.message;
+      el.classList.remove("hidden");
+    }
+  };
+}
+
+/* ---------- الإيرادات ---------- */
+async function renderRevenues(main) {
+  await refreshCaches();
+  main.innerHTML = `
+  <div class="card">
+    <div class="toolbar"><h2 style="margin:0">الإيرادات</h2><div class="spacer"></div>
+    <button class="btn btn-gold" id="addRevBtn">+ إيراد جديد</button></div>
+    <div id="revFormSlot"></div>
+    <div class="row" style="margin-bottom:12px">
+      <div><label>المشروع</label><select id="fltRevProject"><option value="">كل المشاريع</option>${projectOptions("")}</select></div>
+      <div><label>&nbsp;</label><button class="btn btn-navy" id="fltRevBtn" style="width:100%">تصفية</button></div>
+    </div>
+    <div id="revTable"></div>
+  </div>`;
+  $("#addRevBtn").onclick = () => revenueForm(null);
+  const load = async () => {
+    const d = await api("listRevenues", { project_id: $("#fltRevProject").value ? Number($("#fltRevProject").value) : undefined });
+    const rows = d.revenues || [];
+    $("#revTable").innerHTML = `<div class="table-wrap"><table>
+      <thead><tr><th>التاريخ</th><th>المشروع</th><th>البيان</th><th class="num">المبلغ</th><th>إجراءات</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>
+        <td>${esc(r.date)}</td><td>${esc(r.project_no)} — ${esc(r.project_name)}</td><td>${esc(r.description)}</td>
+        <td class="num">${fmt(r.amount)}</td>
+        <td class="actions">
+          <button class="btn btn-ghost btn-sm" data-edit="${r.id}">تعديل</button>
+          <button class="btn btn-danger btn-sm" data-del="${r.id}">حذف</button>
+        </td></tr>`).join("") || '<tr><td colspan="5" class="muted">لا توجد إيرادات.</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="3" style="font-weight:700">الإجمالي</td><td class="num" style="font-weight:800">${fmt(rows.reduce((a, r) => a + Number(r.amount), 0))}</td><td></td></tr></tfoot>
+    </table></div>`;
+    $("#revTable").querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => revenueForm(rows.find((r) => r.id === Number(b.dataset.edit)), load)));
+    $("#revTable").querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+      if (!confirm("حذف هذا الإيراد؟")) return;
+      try { await api("deleteRevenue", { id: Number(b.dataset.del) }); await load(); }
+      catch (e) { alert(e.message); }
+    }));
+  };
+  $("#fltRevBtn").onclick = load;
+  await load();
+}
+function revenueForm(r, reload) {
+  const slot = $("#revFormSlot");
+  const isNew = !r;
+  slot.innerHTML = `<div class="card" style="background:#faf7ec">
+    <h3>${isNew ? "إيراد جديد" : "تعديل الإيراد"}</h3>
+    <div id="rfErr" class="err hidden"></div>
+    <div class="row">
+      <div><label>المشروع *</label><select id="rfProject">${projectOptions(r ? r.project_id : "")}</select></div>
+      <div class="grow"><label>البيان</label><input id="rfDesc" value="${esc(r ? r.description : "")}"></div>
+      <div><label>المبلغ *</label><input id="rfAmount" type="number" step="0.01" min="0" value="${r ? r.amount : 0}"></div>
+      <div><label>التاريخ</label><input id="rfDate" type="date" value="${r ? r.date : todayStr()}"></div>
+    </div>
+    <div class="toolbar" style="margin-top:14px">
+      <button class="btn btn-navy" id="rfSave">حفظ</button>
+      <button class="btn btn-ghost" id="rfCancel">إلغاء</button>
+    </div></div>`;
+  $("#rfCancel").onclick = () => (slot.innerHTML = "");
+  $("#rfSave").onclick = async () => {
+    const args = { project_id: Number($("#rfProject").value), description: $("#rfDesc").value, amount: Number($("#rfAmount").value || 0), date: $("#rfDate").value };
+    try {
+      if (isNew) await api("createRevenue", args);
+      else await api("updateRevenue", Object.assign({ id: r.id }, args));
+      slot.innerHTML = "";
+      if (reload) await reload();
+    } catch (err) {
+      const el = $("#rfErr");
+      el.textContent = err.message;
+      el.classList.remove("hidden");
+    }
+  };
+}
+
+/* ---------- التقارير ---------- */
+async function renderReports(main) {
+  const { rows, totals } = await api("getReport", {});
+  main.innerHTML = `
+  <div class="card">
+    <div class="toolbar"><h2 style="margin:0">تقرير ربحية المشاريع</h2><div class="spacer"></div>
+    <button class="btn btn-navy" id="csvBtn">تصدير CSV</button></div>
+    <p class="muted">مجمع التكاليف غير المباشرة يُوزع على المشاريع بنسبة تكاليفها المباشرة. صافي الربح = الإيرادات − (المباشرة + الحصة من غير المباشرة).</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>المشروع</th><th>العميل</th><th class="num">مباشرة</th><th class="num">حصة غير مباشرة</th><th class="num">إجمالي التكلفة</th><th class="num">الإيرادات</th><th class="num">صافي الربح</th><th class="num">الهامش</th><th class="num">استهلاك الميزانية</th><th>الحالة</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>
+        <td>${esc(r.number)} — ${esc(r.name)}</td><td>${esc(r.client)}</td>
+        <td class="num">${fmt(r.direct)}</td><td class="num">${fmt(r.indirect_share)}</td><td class="num">${fmt(r.total_cost)}</td>
+        <td class="num">${fmt(r.revenue)}</td><td class="num ${moneyClass(r.profit)}">${fmt(r.profit)}</td>
+        <td class="num">${pct(r.margin)}</td><td class="num">${pct(r.budget_use)}</td><td>${statusBadge(r.status)}</td></tr>`).join("") || '<tr><td colspan="10" class="muted">لا توجد مشاريع بعد.</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="2" style="font-weight:700">الإجمالي</td>
+        <td class="num" style="font-weight:800">${fmt(rows.reduce((a, r) => a + r.direct, 0))}</td>
+        <td class="num" style="font-weight:800">${fmt(totals.indirect_pool)}</td>
+        <td class="num" style="font-weight:800">${fmt(totals.total_cost)}</td>
+        <td class="num" style="font-weight:800">${fmt(totals.total_revenue)}</td>
+        <td class="num ${moneyClass(totals.total_profit)}" style="font-weight:800">${fmt(totals.total_profit)}</td>
+        <td colspan="3"></td></tr></tfoot>
+    </table></div>
+  </div>`;
+  $("#csvBtn").onclick = () => {
+    const head = ["رقم المشروع", "اسم المشروع", "العميل", "قيمة العقد", "الميزانية التقديرية", "تكاليف مباشرة", "حصة غير مباشرة", "إجمالي التكلفة", "الإيرادات", "صافي الربح", "الهامش %", "استهلاك الميزانية %", "الحالة"];
+    const lines = [head.join(",")];
+    rows.forEach((r) => lines.push([r.number, '"' + String(r.name).replace(/"/g, '""') + '"', '"' + String(r.client).replace(/"/g, '""') + '"', r.contract_value, r.estimated_budget, r.direct, r.indirect_share, r.total_cost, r.revenue, r.profit, (r.margin * 100).toFixed(2), (r.budget_use * 100).toFixed(2), r.status].join(",")));
+    lines.push("");
+    lines.push("مجمع التكاليف غير المباشرة," + totals.indirect_pool);
+    lines.push("إجمالي الإيرادات," + totals.total_revenue);
+    lines.push("إجمالي التكاليف," + totals.total_cost);
+    lines.push("صافي الربح الكلي," + totals.total_profit);
+    const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "kma-costing-report.csv";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+}
+
+/* ---------- البدء ---------- */
+(async function init() {
+  if (!token) { showLogin(); return; }
+  try {
+    const d = await api("me", {});
+    currentUser = d.user;
+    await loadSettings();
+    showApp();
+    await showSection("dashboard");
+  } catch (e) {
+    showLogin();
+  }
+})();
+</script>
+</body>
+</html>
